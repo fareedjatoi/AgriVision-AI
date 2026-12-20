@@ -1,0 +1,11 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+sqlalchemy>=2.0
+python-multipart>=0.0.9
+pyjwt>=2.8
+bcrypt>=4.1
+pillow>=10.0
+# Needed only when a trained model is placed in model/ (see README):
+# tensorflow>=2.15
+# MySQL instead of SQLite (see README):
+# pymysql>=1.1

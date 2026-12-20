@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AgriVision AI</title>
+<style>
+:root{--ink:#17261c;--paper:#f4f7f2;--leaf:#2f7d4f;--line:#cdd8cf;--warn:#b3261e;--mute:#58675d}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;color:var(--ink);background:var(--paper)}
+header{background:var(--ink);color:#fff;padding:12px 20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:1.2rem;margin:0 auto 0 0}
+main{max-width:760px;margin:0 auto;padding:20px}
+button,.tab{font:inherit;padding:8px 16px;border-radius:6px;border:1px solid var(--leaf);background:var(--leaf);color:#fff;cursor:pointer}
+button.ghost,.tab{background:transparent;color:inherit;border-color:var(--line)}
+header .tab{color:#fff;border-color:#3b5645}
+header .tab.on{background:#fff;color:var(--ink)}
+input,select,textarea{font:inherit;width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;margin:4px 0 12px}
+label{font-size:.9rem;color:var(--mute)}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:20px;margin-bottom:16px}
+.card h2,.card h3{margin:0 0 8px}
+.msg{color:var(--warn);min-height:1.5em;margin:8px 0}
+.banner{padding:10px 14px;border-left:4px solid var(--warn);background:#fdf1ef;margin-bottom:14px}
+.banner.ok{border-color:var(--leaf);background:#edf6ef}
+.row{display:flex;gap:12px;flex-wrap:wrap}.row>*{flex:1}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);font-size:.95rem}
+.big{font-size:1.6rem;font-weight:600}
+.mute{color:var(--mute)}
+img.preview{max-width:100%;max-height:300px;border-radius:6px;margin:6px 0}
+details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <h1>AgriVision AI</h1>
+  <nav id="nav"></nav>
+</header>
+<main><div id="msg" class="msg"></div><div id="view"></div></main>
+<script>
+const $ = s => document.querySelector(s);
+let token = localStorage.getItem("av_token"), me = null, tab = "diagnose";
+
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "checked") e.checked = !!v;
+    else e.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c != null) e.append(c);
+  return e;
+}
+const say = t => { $("#msg").textContent = t || ""; };
+
+async function api(path, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  if (token) headers.Authorization = "Bearer " + token;
+  const r = await fetch("/api" + path, { ...opts, headers });
+  const isJson = (r.headers.get("content-type") || "").includes("json");
+  const data = isJson ? await r.json() : null;
+  if (r.status === 401 && token) logout(false);
+  if (!r.ok) {
+    const d = data && data.detail;
+    throw new Error(Array.isArray(d) ? d.map(x => x.msg).join("; ") : d || "Request failed");
+  }
+  return data;
+}
+const postJSON = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+function logout(redraw = true) { token = null; me = null; localStorage.removeItem("av_token"); if (redraw) start(); }
+
+async function start() {
+  say("");
+  if (token) { try { me = await api("/me"); } catch { token = null; } }
+  drawNav();
+  me ? show(tab) : viewAuth();
+}
+
+function drawNav() {
+  const nav = $("#nav"); nav.replaceChildren();
+  if (!me) return;
+  const tabs = [["diagnose", "Diagnose"], ["history", "History"]];
+  if (me.role === "admin") tabs.push(["admin", "Admin"]);
+  for (const [id, label] of tabs) nav.append(h("button", { class: "tab" + (tab === id ? " on" : ""), onclick: () => show(id) }, label), " ");
+  nav.append(h("button", { class: "tab", onclick: () => logout() }, "Log out"));
+}
+
+function show(id) {
+  tab = id; say(""); drawNav();
+  ({ diagnose: viewDiagnose, history: viewHistory, admin: viewAdmin })[id]();
+}
+
+function viewAuth() {
+  let mode = "login";
+  const box = h("div", { class: "card" });
+  const draw = () => {
+    const f = {};
+    const field = (key, label, type = "text") => [h("label", {}, label), f[key] = h("input", { type })];
+    box.replaceChildren(
+      h("h2", {}, mode === "login" ? "Log in" : "Create your account"),
+      ...(mode === "register" ? [...field("name", "Full name"), ...field("location", "Village / city")] : []),
+      ...field("phone", "Mobile number (digits only, e.g. 03001234567)", "tel"),
+      ...field("password", "Password (at least 8 characters)", "password"),
+      h("button", { onclick: async () => {
+        try {
+          const body = { phone: f.phone.value.trim(), password: f.password.value };
+          if (mode === "register") { body.name = f.name.value; body.location = f.location.value; }
+          const r = await postJSON("/auth/" + mode, body);
+          token = r.token; localStorage.setItem("av_token", token); start();
+        } catch (e) { say(e.message); }
+      } }, mode === "login" ? "Log in" : "Register"),
+      " ",
+      h("button", { class: "ghost", onclick: () => { mode = mode === "login" ? "register" : "login"; say(""); draw(); } },
+        mode === "login" ? "New farmer? Register" : "Have an account? Log in"));
+  };
+  draw();
+  $("#view").replaceChildren(box);
+}
+
+async function viewDiagnose() {
+  const info = await api("/crops").catch(() => ({ crops: ["Wheat"], demo_mode: false }));
+  const crop = h("select", {}, info.crops.map(c => h("option", {}, c)));
+  const file = h("input", { type: "file", accept: "image/*", capture: "environment" });
+  const prev = h("img", { class: "preview", alt: "Selected leaf" }); prev.hidden = true;
+  const out = h("div");
+  file.addEventListener("change", () => { const f = file.files[0]; prev.hidden = !f; if (f) prev.src = URL.createObjectURL(f); });
+  const go = h("button", { onclick: async () => {
+    if (!file.files[0]) return say("Choose or take a photo of an affected leaf first.");
+    say(""); go.disabled = true; go.textContent = "Analysing...";
+    try {
+      const fd = new FormData(); fd.append("crop", crop.value); fd.append("image", file.files[0]);
+      out.replaceChildren(result(await api("/diagnose", { method: "POST", body: fd })));
+    } catch (e) { say(e.message); }
+    go.disabled = false; go.textContent = "Check my crop";
+  } }, "Check my crop");
+  $("#view").replaceChildren(
+    info.demo_mode ? h("div", { class: "banner" }, "Demo mode: no trained model is loaded, so results are placeholders, not real predictions.") : "",
+    h("div", { class: "card" }, h("h2", {}, "Check a leaf"),
+      h("label", {}, "Crop"), crop, h("label", {}, "Photo of one affected leaf (clear, in daylight)"), file, prev, go),
+    out);
+}
+
+function result(r) {
+  const c = h("div", { class: "card" });
+  if (r.demo_mode) c.append(h("div", { class: "banner" }, "Demo mode: this is a placeholder result, not a real prediction."));
+  if (!r.disease) { c.append(h("h2", {}, "Not sure"), h("p", {}, r.message)); return c; }
+  const d = r.disease, sec = (t, v) => v ? [h("h3", {}, t), h("p", {}, v)] : [];
+  c.append(h("div", { class: "big" }, d.name),
+    h("p", { class: "mute" }, `${r.crop}  |  Confidence ${(r.confidence * 100).toFixed(0)}%  |  Possible match, not a final diagnosis`),
+    ...sec("About", d.description), ...sec("Symptoms", d.symptoms), ...sec("Possible causes", d.causes),
+    ...sec("Prevention", d.prevention),
+    d.treatment ? sec("Verified treatment guidance", d.treatment) : h("div", { class: "banner" }, d.treatment_note),
+    h("p", { class: "mute" }, "Always confirm with an agriculture officer and follow the pesticide label."));
+  return c;
+}
+
+async function viewHistory() {
+  const rows = await api("/history").catch(e => { say(e.message); return []; });
+  const t = h("table", {}, h("tr", {}, ...["Date", "Crop", "Result", "Confidence", ""].map(x => h("th", {}, x))));
+  for (const r of rows) {
+    const holder = h("td");
+    holder.append(h("button", { class: "ghost", onclick: async () => {
+      const resp = await fetch(`/api/history/${r.id}/image`, { headers: { Authorization: "Bearer " + token } });
+      holder.replaceChildren(h("img", { class: "preview", style: "max-width:120px", alt: "Diagnosed leaf", src: URL.createObjectURL(await resp.blob()) }));
+    } }, "Photo"));
+    t.append(h("tr", {}, h("td", {}, new Date(r.created_at + "Z").toLocaleString()), h("td", {}, r.crop),
+      h("td", {}, r.status === "uncertain" ? "Not sure" : r.disease_name + (r.status === "demo" ? " (demo)" : "")),
+      h("td", {}, (r.confidence * 100).toFixed(0) + "%"), holder));
+  }
+  $("#view").replaceChildren(h("div", { class: "card" }, h("h2", {}, "Your diagnosis history"), rows.length ? t : h("p", {}, "No diagnoses yet.")));
+}
+
+async function viewAdmin() {
+  try {
+    const [s, ds] = await Promise.all([api("/admin/stats"), api("/admin/diseases")]);
+    const list = a => a.length ? h("ul", {}, a.map(x => h("li", {}, x))) : h("p", { class: "mute" }, "None yet.");
+    const stats = h("div", { class: "card" }, h("h2", {}, "Reports"),
+      h("div", { class: "row" }, h("div", {}, h("div", { class: "big" }, String(s.farmers)), "Farmers"), h("div", {}, h("div", { class: "big" }, String(s.diagnoses)), "Diagnoses")),
+      h("h3", {}, "Most detected"), list(s.top_diseases.map(x => `${x.name}: ${x.count}`)),
+      h("h3", {}, "By crop"), list(s.by_crop.map(x => `${x.crop}: ${x.count}`)),
+      h("h3", {}, "Recent activity"), list(s.recent.map(x => `${x.farmer}: ${x.disease} (${x.status}, ${(x.confidence * 100).toFixed(0)}%)`)));
+    const fields = ["description", "symptoms", "causes", "prevention", "treatment"];
+    const editors = ds.map(d => {
+      const inputs = fields.map(k => [h("label", {}, k[0].toUpperCase() + k.slice(1)), h("textarea", { rows: "2", id: `d${d.id}-${k}` }, d[k])]);
+      const ver = h("input", { type: "checkbox", checked: d.verified, style: "width:auto;margin-right:8px" });
+      return h("details", {}, h("summary", {}, `${d.crop}: ${d.name}${d.verified ? "" : "  (treatment not verified)"}`), inputs,
+        h("label", {}, ver, "Treatment verified by an agriculture expert"), h("br"),
+        h("button", { onclick: async () => {
+          const body = { verified: ver.checked };
+          fields.forEach(k => body[k] = document.getElementById(`d${d.id}-${k}`).value);
+          try { await api(`/admin/diseases/${d.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); say("Saved."); }
+          catch (e) { say(e.message); }
+        } }, "Save"));
+    });
+    $("#view").replaceChildren(stats, h("div", { class: "card" }, h("h2", {}, "Disease and treatment information"), editors));
+  } catch (e) { say(e.message); }
+}
+
+start();
+</script>
+</body>
+</html>
